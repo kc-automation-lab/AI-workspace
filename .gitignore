@@ -1,0 +1,12 @@
+# Visual Studio internal cache & index files
+.vs/
+
+# Python environments
+venv/
+
+# Local Databases
+*.db
+*.sqlite3
+
+# Python cache
+__pycache__/
