@@ -19,43 +19,46 @@ def load_data():
         return pd.DataFrame()
 
 def calculate_fund_metrics(scheme_code):
-    """Fetches historical NAV and computes return metrics."""
+    """Fetches historical NAV, computes return metrics, and returns the historical dataframe."""
     url = f"https://api.mfapi.in/mf/{scheme_code}"
     try:
         response = requests.get(url).json()
         if "data" not in response or not response["data"]:
-            return None
+            return None, None
         
-        # Load NAV history into pandas for time-series math
+        # Load NAV history into pandas
         df = pd.DataFrame(response["data"])
         df["date"] = pd.to_datetime(df["date"], format="%d-%m-%Y")
         df["nav"] = df["nav"].astype(float)
         
-        # Sort chronologically (latest date first)
-        df = df.sort_values("date", ascending=False).reset_index(drop=True)
-        latest_nav = df.loc[0, "nav"]
-        latest_date = df.loc[0, "date"]
+        # Sort chronologically (oldest to newest for proper charting)
+        df = df.sort_values("date", ascending=True).reset_index(drop=True)
+        
+        latest_nav = df.iloc[-1]["nav"]
+        latest_date = df.iloc[-1]["date"]
         
         def get_cagr(years):
             target_date = latest_date - pd.DateOffset(years=years)
             past_df = df[df["date"] <= target_date]
             if past_df.empty:
                 return "N/A"
-            past_nav = past_df.iloc[0]["nav"]
+            past_nav = past_df.iloc[-1]["nav"]
             cagr = ((latest_nav / past_nav) ** (1 / years) - 1) * 100
             return round(cagr, 2)
 
-        return {
+        metrics = {
             "Latest NAV": f"₹{latest_nav:.2f}",
             "1-Year Return": f"{get_cagr(1)}%",
             "3-Year CAGR": f"{get_cagr(3)}%"
         }
+        
+        return metrics, df
     except Exception:
-        return None
+        return None, None
 
 # 3. App Header
-st.title("Mutual Fund Analyzer")
-st.markdown("### Phase 2: Performance & Metrics Engine")
+st.title("FundIQ - Mutual Fund Analyzer")
+st.markdown("### Phase 2: Performance & Historical NAV Engine")
 
 # 4. Load Data
 df = load_data()
@@ -75,15 +78,21 @@ if not df.empty:
             if st.button("Calculate Performance"):
                 scheme_code = filtered_df[filtered_df["schemeName"] == selected_fund]["schemeCode"].values[0]
                 
-                with st.spinner("Calculating historical metrics..."):
-                    metrics = calculate_fund_metrics(scheme_code)
+                with st.spinner("Calculating historical metrics and generating chart..."):
+                    metrics, nav_history_df = calculate_fund_metrics(scheme_code)
                     
-                    if metrics:
+                    if metrics and nav_history_df is not None:
                         st.markdown(f"#### Results for: {selected_fund}")
+                        
+                        # Display Metric Scorecards
                         col1, col2, col3 = st.columns(3)
                         col1.metric("Latest NAV", metrics["Latest NAV"])
                         col2.metric("1-Year Return", metrics["1-Year Return"])
                         col3.metric("3-Year CAGR", metrics["3-Year CAGR"])
+                        
+                        # Render the Historical NAV Line Chart
+                        st.markdown("#### Historical NAV Trend")
+                        st.line_chart(nav_history_df.set_index("date")["nav"])
                     else:
                         st.error("Historical data could not be retrieved for this fund.")
         else:
