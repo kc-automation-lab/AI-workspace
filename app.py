@@ -2,9 +2,24 @@ import streamlit as st
 import pandas as pd
 import sqlite3
 import requests
+import os
+from dotenv import load_dotenv
+from google import genai
+
+# Load environment variables from .env file
+load_dotenv()
+api_key = os.getenv("GEMINI_API_KEY")
+
+# Initialize Google GenAI client securely
+client = None
+if api_key:
+    try:
+        client = genai.Client(api_key=api_key)
+    except Exception as e:
+        st.error(f"Failed to initialize Gemini Client: {e}")
 
 # 1. Page Configuration
-st.set_page_config(page_title="Mutual Fund Analyzer", layout="wide")
+st.set_page_config(page_title="Mutual Fund Analyzer with AI", layout="wide")
 
 # 2. Helper Functions
 def load_data():
@@ -26,12 +41,10 @@ def calculate_fund_metrics(scheme_code):
         if "data" not in response or not response["data"]:
             return None, None
         
-        # Load NAV history into pandas
         df = pd.DataFrame(response["data"])
         df["date"] = pd.to_datetime(df["date"], format="%d-%m-%Y")
         df["nav"] = df["nav"].astype(float)
         
-        # Sort chronologically (oldest to newest for proper charting)
         df = df.sort_values("date", ascending=True).reset_index(drop=True)
         
         latest_nav = df.iloc[-1]["nav"]
@@ -57,8 +70,8 @@ def calculate_fund_metrics(scheme_code):
         return None, None
 
 # 3. App Header
-st.title("FundIQ - Mutual Fund Analyzer")
-st.markdown("### Phase 2: Performance & Historical NAV Engine")
+st.title("Mutual Fund Analyzer & AI Assistant")
+st.markdown("### Phase 3: Engine + Generative AI Integration")
 
 # 4. Load Data
 df = load_data()
@@ -66,7 +79,6 @@ df = load_data()
 if not df.empty:
     st.write(f"Total schemes available: **{len(df):,}**")
     
-    # Search Bar
     search_query = st.text_input("🔍 Search for a fund family or scheme (e.g., Nippon, Parag Parikh, HDFC):")
     
     if search_query:
@@ -84,18 +96,53 @@ if not df.empty:
                     if metrics and nav_history_df is not None:
                         st.markdown(f"#### Results for: {selected_fund}")
                         
-                        # Display Metric Scorecards
                         col1, col2, col3 = st.columns(3)
                         col1.metric("Latest NAV", metrics["Latest NAV"])
                         col2.metric("1-Year Return", metrics["1-Year Return"])
                         col3.metric("3-Year CAGR", metrics["3-Year CAGR"])
                         
-                        # Render the Historical NAV Line Chart
                         st.markdown("#### Historical NAV Trend")
                         st.line_chart(nav_history_df.set_index("date")["nav"])
+                        
+                        # Store selected fund in session state for the AI assistant
+                        st.session_state["active_fund"] = selected_fund
                     else:
                         st.error("Historical data could not be retrieved for this fund.")
         else:
             st.warning("No schemes match your search criteria.")
     else:
         st.dataframe(df.head(50), use_container_width=True, hide_index=True)
+
+    # --- AI JARGON EXPLAINER & ASSISTANT MODULE ---
+    st.markdown("---")
+    st.markdown("### 🤖 Fund AI Assistant & Jargon Explainer")
+    st.markdown("Ask questions about financial terms, investment concepts, or background details on your selected fund.")
+
+    if client is None:
+        st.warning("Gemini API key not detected or invalid. Please check your `.env` file configuration.")
+    else:
+        user_question = st.text_input("Ask a question (e.g., 'What is a Sharpe ratio?' or 'Who manages this fund?'):")
+        
+        if st.button("Ask AI"):
+            if user_question:
+                current_fund = st.session_state.get("active_fund", "No specific fund selected")
+                system_prompt = (
+                    "You are an objective financial education assistant. "
+                    "Explain terms in plain, clear language. If asked about a fund manager or details, "
+                    "provide public knowledge accurately. Never give specific buy/sell financial advice; "
+                    "always frame information as educational and mathematical calculation."
+                )
+                prompt_payload = f"Context: The user is currently looking at {{current_fund}}. Question: {{user_question}}"
+                
+                with st.spinner("Thinking..."):
+                    try:
+                        response = client.models.generate_content(
+                            model='gemini-2.5-flash',
+                            contents=prompt_payload,
+                        )
+                        st.markdown("**AI Response:**")
+                        st.write(response.text)
+                    except Exception as e:
+                        st.error(f"Error generating AI response: {e}")
+            else:
+                st.warning("Please enter a question first.")
